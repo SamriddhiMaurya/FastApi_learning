@@ -1,13 +1,46 @@
-from fastapi import FastAPI , HTTPException, Depends , Header
+from fastapi import FastAPI , HTTPException, Depends 
 from jose import jwt
+from fastapi.security import OAuth2PasswordBearer, OAuth2PasswordRequestForm
 from datetime import datetime, timedelta, timezone
-
+from passlib.context import CryptContext
 
 app=FastAPI()
 
-SECRET_KEY = "mysecret"
 
+#JWT Config
+SECRET_KEY = "mysecret"
 ALGORITHM = "HS256"
+ACCESS_TOKEN_EXPIRE_MIMNUTES = 30
+
+
+
+#password hasing setup
+pwd_context = CryptContext(schemes=["bcrypt"])
+
+
+#oAuth Setup
+oauth2_schema = OAuth2PasswordBearer(tokenUrl='login')
+
+#dummyuser DB
+fake_user_db = {
+    "admin":{
+        "username":"admin",
+        "hashed_password":pwd_context.hash("1234")
+    }
+}
+
+
+#hash passowrd
+def hash_password(password:str):
+    return pwd_context.hash(password)
+
+#verify password
+def verify_password(plain_passowrd, hashed_password):
+    return pwd_context.verify(plain_passowrd, hashed_password)
+
+
+
+
 
 #create token 
 def create_token(data:dict):
@@ -22,30 +55,38 @@ def create_token(data:dict):
     return token
 
 
-#login API(Token Generation)
+#login API(OAuth2  Form)
 @app.post("/login")
-def login(usernname:str, password:str):
-    if usernname != "admin" or password != "1234":
+def login(form_data: OAuth2PasswordRequestForm = Depends()):
+    user = fake_user_db.get(form_data.username)
+    if not user or not verify_password(form_data.password, user['hashed_password']):
         raise HTTPException(
-            status_code=401, 
-            datail  = "Invalid Username and password"
+            status_code=401,
+            detail="Invalid username or password"
         )
-    token = create_token({
-        "sub":usernname
-    })
-    return{
-        "access_token":token
+    access_token = create_token({"sub": form_data.username})
+    
+    return {
+        "access_token": access_token,
+        "token_type": "bearer"
     }
-    
-    
+     
+     
+     
+     
 #token verify
 
-def verify_token(token: str = Header(None)):
-    
+def verify_token(token: str = Depends(oauth2_schema)):
     try:
         payload = jwt.decode(token, SECRET_KEY, algorithms=[ALGORITHM])
-        return payload
-    except:
+        username = payload.get("sub")
+        if username is None:
+            raise HTTPException(
+                status_code=401,
+                detail="invalid token"
+            )
+        return username
+    except jwt.JWTError:
         raise HTTPException(
             status_code=401,
             detail="invalid token"
@@ -55,9 +96,9 @@ def verify_token(token: str = Header(None)):
         
 #protected route
 
-@app.get("/secure")
-def secure_data(user = Depends(verify_token)):
-    return{
-        "mesaage": "Secure data accessed", 
-        "user":user
+@app.get("/protected")
+def protected_route(username:str = Depends(verify_token)):
+    return {
+        "message": f"Hello {username}, you have access to this protected route.",
+        "username": username
     }
